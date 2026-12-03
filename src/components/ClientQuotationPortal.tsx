@@ -59,6 +59,8 @@ interface ChecklistItem {
   priority: string;
   completed: boolean;
   notes?: string; // Campo opcional para notas de ejecución
+  /** IDs de mecánicos asignados a ESTA tarea del checklist (normalizado a number[]) */
+  assigned_to?: number[];
 }
 
 interface ServiceItem {
@@ -781,7 +783,7 @@ export function ClientQuotationPortal({ token }: ClientQuotationPortalProps) {
                                 )}
                                 {currentDecision === "pending" && (
                                   <CustomBadge variant='warning' dot>
-                                    Pendiente
+                                    Por autorizar
                                   </CustomBadge>
                                 )}
                               </div>
@@ -825,7 +827,7 @@ export function ClientQuotationPortal({ token }: ClientQuotationPortalProps) {
                   </div>
                   <div className='mt-1 flex items-center justify-between text-xs text-slate-400'>
                     <span>Aprobado: {formatCOP(approvedPartsTotal)}</span>
-                    <span>Pendiente: {formatCOP(partsTotal - approvedPartsTotal)}</span>
+                    <span>Por autorizar: {formatCOP(partsTotal - approvedPartsTotal)}</span>
                   </div>
                 </div>
               );

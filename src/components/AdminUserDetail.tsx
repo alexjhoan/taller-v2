@@ -25,6 +25,7 @@ import { endpoints } from '@/services/api';
 interface UserFormData {
   first_name: string;
   last_name: string;
+  nickname: string;
   email: string;
   phone: string;
   role: 'admin' | 'mechanic';
@@ -54,6 +55,7 @@ export function AdminUserDetail({ user, onBack }: AdminUserDetailProps) {
     const data: UserFormData = {
       first_name: user.first_name,
       last_name: user.last_name,
+      nickname: user.nickname ?? '',
       email: user.email,
       phone: user.phone,
       role: user.role,
@@ -99,6 +101,7 @@ export function AdminUserDetail({ user, onBack }: AdminUserDetailProps) {
         id: user.id,
         first_name: formData.first_name,
         last_name: formData.last_name,
+        nickname: formData.nickname,
         email: formData.email,
         phone: formData.phone,
         role: formData.role,
@@ -192,6 +195,14 @@ export function AdminUserDetail({ user, onBack }: AdminUserDetailProps) {
               />
             </div>
             <CustomInput
+              label="Usuario"
+              value={formData.nickname}
+              onChange={(e) => handleChange('nickname', e.target.value)}
+              placeholder="Ej: jperez"
+              helperText="Nombre de usuario para iniciar sesión"
+              autoComplete="off"
+            />
+            <CustomInput
               label="Email"
               type="email"
               value={formData.email}
@@ -260,6 +271,10 @@ export function AdminUserDetail({ user, onBack }: AdminUserDetailProps) {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-xs font-medium text-slate-400">Usuario</p>
+              <p className="text-sm font-bold text-slate-800">{formData.nickname || "—"}</p>
+            </div>
             <div>
               <p className="text-xs font-medium text-slate-400">Nombre</p>
               <p className="text-sm font-bold text-slate-800">{formData.first_name}</p>

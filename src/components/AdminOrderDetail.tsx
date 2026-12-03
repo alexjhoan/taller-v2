@@ -34,7 +34,7 @@ import { CustomDialog } from "@/components/ui/CustomDialog";
 import { NumericInput } from "@/components/ui/NumericInput";
 import { OrderStatusButton } from "@/components/OrderStatusButton";
 import { WorkOrder } from "@/hooks/useWorkOrders";
-import { useUsers } from "@/hooks/useUsers";
+import { useUsers, useUsersMap } from "@/hooks/useUsers";
 import { toNumericId, toNumericIdArray } from "@/utils/ids";
 import { assignFallbackPartIds, getPartActions, partNeedsPrice, serializeParts } from "@/utils/parts";
 import { useApiClient } from "@/services/apiClient";
@@ -42,6 +42,7 @@ import { ApiError, endpoints } from "@/services/api";
 import { formatCOP } from "@/utils/currency";
 import { useUserContext } from "@/context/UserContext";
 import { generateShortUid } from "@/utils/uid";
+import { filterAssignableMechanics, getAssignedLabels, normalizeAssignedTo } from "@/utils/checklist";
 import { EvidenceUploader } from "@/components/EvidenceUploader";
 import { EvidenceGallery } from "@/components/EvidenceGallery";
 import { DeliveryCommentModal } from "@/components/DeliveryCommentModal";
@@ -87,6 +88,8 @@ interface ChecklistItem {
   priority: string;
   completed: boolean;
   notes?: string; // Campo opcional para notas de ejecución
+  /** IDs de mecánicos asignados a ESTA tarea del checklist (normalizado a number[]) */
+  assigned_to?: number[];
 }
 
 // Canal de contacto usado en el modal de confirmación de envío
@@ -128,6 +131,7 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
   const { data: users } = useUsers();
+  const usersMap = useUsersMap();
   const { user } = useUserContext();
   // La evidencia viene directamente en la orden (campo evidence)
   const evidence = order.evidence ?? [];
@@ -161,6 +165,7 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
     category: "DIAGNOSTICO",
     priority: "MEDIA",
     notes: "",
+    assigned_to: [] as number[],
   });
   const [contactConfirm, setContactConfirm] = useState<{
     channel: ContactChannel;
@@ -607,10 +612,11 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
       priority: newCheckItem.priority,
       completed: false,
       notes: newCheckItem.notes?.trim() || undefined,
+      assigned_to: [...newCheckItem.assigned_to],
     };
 
     setChecklist([...checklist, newItem]);
-    setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "" });
+    setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "", assigned_to: [] });
     setIsChecklistModalOpen(false);
   };
 
@@ -621,6 +627,7 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
       category: item.category,
       priority: item.priority,
       notes: item.notes || "",
+      assigned_to: [...(item.assigned_to ?? [])],
     });
     setIsChecklistModalOpen(true);
   };
@@ -636,13 +643,14 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
             category: newCheckItem.category,
             priority: newCheckItem.priority,
             notes: newCheckItem.notes?.trim() || undefined,
+            assigned_to: [...newCheckItem.assigned_to],
           }
         : item,
     );
 
     setChecklist(updatedChecklist);
     setEditingCheckItem(null);
-    setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "" });
+    setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "", assigned_to: [] });
     setIsChecklistModalOpen(false);
   };
 
@@ -1331,7 +1339,7 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
               leftIcon={<Plus className='h-3 w-3' />}
               onClick={() => {
                 setEditingCheckItem(null);
-                setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "" });
+                setNewCheckItem({ title: "", category: "DIAGNOSTICO", priority: "MEDIA", notes: "", assigned_to: [] });
                 setIsChecklistModalOpen(true);
               }}
             >
@@ -1413,6 +1421,21 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
                     </button>
                   )}
                 </div>
+
+                {/* Mecánicos asignados — chips (RF-1) */}
+                {(item.assigned_to ?? []).length > 0 && (
+                  <div className='mt-2 ml-6 flex flex-wrap gap-1.5'>
+                    {getAssignedLabels(item.assigned_to ?? [], usersMap).map((label, idx) => (
+                      <CustomBadge key={idx} variant='info' dot className='text-xs'>
+                        {label}
+                      </CustomBadge>
+                    ))}
+                  </div>
+                )}
+                {(item.assigned_to ?? []).length === 0 && !isLocked && (
+                  <p className='mt-2 ml-6 text-xs text-slate-400 italic'>Sin asignar</p>
+                )}
+
                 {!isLocked && (
                   <button
                     onClick={() => handleEditCheckItem(item)}
@@ -1652,6 +1675,36 @@ export function AdminOrderDetail({ order, onBack }: AdminOrderDetailProps) {
               <option value='BAJA'>Baja</option>
             </select>
           </div>
+          {/* Asignación de mecánicos (RF-16: excluir usuario en sesión) */}
+          {!isLocked && (
+            <div>
+              <label className='mb-1.5 block text-sm font-semibold text-slate-700'>Mecánicos asignados</label>
+              <div className='flex flex-wrap gap-2'>
+                {filterAssignableMechanics(users || [], user?.id ?? 0).map((mechanic) => (
+                  <label key={mechanic.value} className='inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer'>
+                    <input
+                      type='checkbox'
+                      checked={newCheckItem.assigned_to.includes(mechanic.value)}
+                      onChange={(e) =>
+                        setNewCheckItem((prev) => ({
+                          ...prev,
+                          assigned_to: e.target.checked
+                            ? [...prev.assigned_to, mechanic.value]
+                            : prev.assigned_to.filter((id) => id !== mechanic.value),
+                        }))
+                      }
+                      disabled={isLocked}
+                      className='h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-2 focus:ring-brand-500/20'
+                    />
+                    <span className='text-slate-700'>{mechanic.label}</span>
+                  </label>
+                ))}
+                {(users || []).filter((u) => u.role === 'mechanic' && u.active === 1).length === 0 && (
+                  <p className='text-xs text-slate-500'>No hay mecánicos activos disponibles</p>
+                )}
+              </div>
+            </div>
+          )}
           <div>
             <label className='mb-1.5 block text-sm font-semibold text-slate-700'>Notas de ejecución (opcional)</label>
             <textarea

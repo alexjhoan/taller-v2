@@ -7,10 +7,11 @@ import { CustomStepper } from "@/components/ui/CustomStepper";
 import { CustomBadge } from "@/components/ui/CustomBadge";
 import { CustomDialog } from "@/components/ui/CustomDialog";
 import { EvidenceUploader } from "@/components/EvidenceUploader";
-import { useUsers, User } from "@/hooks/useUsers";
+import { useUsers, User, useUsersMap } from "@/hooks/useUsers";
 import { useCreateOrder } from "@/hooks/useCreateOrder";
 import { generateShortUid } from "@/utils/uid";
 import { localForage } from "@/services/localForage";
+import { filterAssignableMechanics, normalizeAssignedTo } from "@/utils/checklist";
 import { formatCOP } from "@/utils/currency";
 import {
   Car,
@@ -454,7 +455,7 @@ export function ReceptionCheckinWizard() {
     fuel_level: "E" | "1/4" | "1/2" | "3/4" | "F";
     failure_description: string;
     vehicle_details: string;
-    checklist: Array<{ id: string; title: string; priority: "ALTA" | "MEDIA" | "BAJA"; completed: boolean }>;
+    checklist: Array<{ id: string; title: string; priority: "ALTA" | "MEDIA" | "BAJA"; completed: boolean; assigned_to?: number[] }>;
     parts: Array<{ id: string; name: string; quantity: number; unit_price: number | null; approvalStatus?: string }>;
     hide_costs_from_technicians: boolean;
     assigned_user_id: number[];
@@ -480,8 +481,18 @@ export function ReceptionCheckinWizard() {
 
   const [evidenceFiles, setEvidenceFiles] = useState<EvidenceFile[]>([]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // Fallas reportadas como listado: cada item es una línea; al enviar se
+  // unen con "\n" para mantener compatibilidad con el campo de texto plano
+  // que muestra/edita AdminOrderDetail.
+  const [failureItems, setFailureItems] = useState<string[]>([""]);
   const [newCheckItem, setNewCheckItem] = useState("");
-  const [newCheckPriority, setNewCheckPriority] = useState<"ALTA" | "MEDIA" | "BAJA">("MEDIA");
+const [newCheckPriority, setNewCheckPriority] = useState<"ALTA" | "MEDIA" | "BAJA">("MEDIA");
+// Estado para el item de checklist pendiente de crear (con asignación de mecánicos)
+const [pendingCheckItem, setPendingCheckItem] = useState<{
+  title: string;
+  priority: "ALTA" | "MEDIA" | "BAJA";
+  assigned_to: number[];
+} | null>(null);
   const [newPartName, setNewPartName] = useState("");
   const [newPartQuantity, setNewPartQuantity] = useState("");
   const [newPartUnitPrice, setNewPartUnitPrice] = useState("");
@@ -493,13 +504,16 @@ export function ReceptionCheckinWizard() {
 
   // Usuarios para asignación
   const { data: users, isLoading: usersLoading } = useUsers();
+  const usersMap = useUsersMap();
 
   // Hook para crear orden en backend
   const { mutate: createOrder, isPending: isCreating } = useCreateOrder();
 
-  // Modal de asignación de usuarios
+  // Modal de asignación de usuarios (para orden y para items de checklist)
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [assignFilter, setAssignFilter] = useState<"all" | "mechanic" | "admin">("mechanic");
+  // Modo del modal: "order" (asignación a nivel orden) | "checklist-item" (asignación a item de checklist)
+  const [assignMode, setAssignMode] = useState<"order" | "checklist-item">("order");
 
   // --- Cámara + OCR (tarjeta de circulación) ---
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
@@ -761,7 +775,20 @@ export function ReceptionCheckinWizard() {
 
   const addChecklistItem = useCallback((title: string, priority: "ALTA" | "MEDIA" | "BAJA") => {
     if (!title.trim()) return;
-    const newItem = { id: "cl-" + Date.now(), title: title.trim(), priority, completed: false };
+    const newItem = { id: "cl-" + Date.now(), title: title.trim(), priority, completed: false, assigned_to: [] };
+    setFormData((prev) => ({ ...prev, checklist: [...prev.checklist, newItem] }));
+    setNewCheckItem("");
+  }, []);
+
+  const addChecklistItemWithAssignment = useCallback((title: string, priority: "ALTA" | "MEDIA" | "BAJA") => {
+    if (!title.trim()) return;
+    const newItem = {
+      id: "cl-" + Date.now(),
+      title: title.trim(),
+      priority,
+      completed: false,
+      assigned_to: [], // Inicia vacío según RF-5 (nace vacía)
+    };
     setFormData((prev) => ({ ...prev, checklist: [...prev.checklist, newItem] }));
     setNewCheckItem("");
   }, []);
@@ -863,7 +890,7 @@ export function ReceptionCheckinWizard() {
         vehicle_color: formData.vehicle_color || null,
         mileage: parseInt(formData.mileage, 10) || 0,
         fuel_level: formData.fuel_level,
-        failure_description: formData.failure_description,
+        failure_description: failureItems.map((f) => f.trim()).filter(Boolean).join("\n"),
         vehicle_details: formData.vehicle_details || null,
         status: "received",
         checklist: JSON.stringify(formData.checklist),
@@ -951,6 +978,7 @@ export function ReceptionCheckinWizard() {
             assigned_user_id: [],
           });
           setServiceItems([]);
+          setFailureItems([""]);
           setPendingFiles([]);
           setEvidenceFiles([]);
           setPlateError("");
@@ -976,7 +1004,7 @@ export function ReceptionCheckinWizard() {
                 vehicle_color: formData.vehicle_color || null,
                 mileage: parseInt(formData.mileage, 10) || 0,
                 fuel_level: formData.fuel_level,
-                failure_description: formData.failure_description,
+                failure_description: failureItems.map((f) => f.trim()).filter(Boolean).join("\n"),
                 vehicle_details: formData.vehicle_details || null,
                 status: "received",
                 checklist: JSON.stringify(formData.checklist),
@@ -1302,14 +1330,49 @@ export function ReceptionCheckinWizard() {
             </CustomCard>
 
             <CustomCard>
-              <h2 className='mb-4 text-sm font-bold text-slate-800'>Falla reportada</h2>
-              <textarea
-                value={formData.failure_description}
-                onChange={(e) => setFormData((p) => ({ ...p, failure_description: e.target.value }))}
-                placeholder='Describe el problema reportado por el cliente...'
-                rows={3}
-                className='input-field resize-none'
-              />
+              <div className='mb-4 flex items-center justify-between'>
+                <h2 className='text-sm font-bold text-slate-800'>Fallas reportadas</h2>
+                <CustomButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  leftIcon={<Plus className='h-3.5 w-3.5' />}
+                  onClick={() => setFailureItems((prev) => [...prev, ""])}
+                >
+                  Agregar falla
+                </CustomButton>
+              </div>
+              <div className='space-y-3'>
+                {failureItems.map((item, index) => (
+                  <div key={index} className='flex items-end gap-2'>
+                    <div className='min-w-0 flex-1'>
+                      <CustomInput
+                        label={`Falla ${index + 1}`}
+                        value={item}
+                        onChange={(e) =>
+                          setFailureItems((prev) => prev.map((f, i) => (i === index ? e.target.value : f)))
+                        }
+                        placeholder='Ej: Ruido al frenar, pierde potencia en subidas...'
+                      />
+                    </div>
+                    {failureItems.length > 1 && (
+                      <CustomButton
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => setFailureItems((prev) => prev.filter((_, i) => i !== index))}
+                        className='mb-0.5 text-red-500 hover:bg-red-50'
+                        aria-label={`Eliminar falla ${index + 1}`}
+                      >
+                        <Trash2 className='h-4 w-4' />
+                      </CustomButton>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className='mt-1.5 text-xs text-slate-400'>
+                Una falla por línea: agrega cada problema reportado por el cliente.
+              </p>
             </CustomCard>
 
             <CustomCard>
@@ -1381,53 +1444,111 @@ export function ReceptionCheckinWizard() {
                   type='button'
                   size='sm'
                   leftIcon={<Plus className='h-3 w-3' />}
-                  onClick={() => addChecklistItem(newCheckItem, newCheckPriority)}
-                />
+                  onClick={() => {
+                    if (!newCheckItem.trim()) return;
+                    setPendingCheckItem({
+                      title: newCheckItem.trim(),
+                      priority: newCheckPriority,
+                      assigned_to: [],
+                    });
+                    setAssignMode("checklist-item");
+                    setIsAssignModalOpen(true);
+                    setNewCheckItem("");
+                  }}
+                >
+                  Agregar
+                </CustomButton>
               </div>
               {formData.checklist.length > 0 && (
                 <div className='space-y-2'>
                   {formData.checklist.map((item) => (
                     <div
                       key={item.id}
-                      className={`flex items-center gap-3 rounded-xl border p-3 transition-all ${
+                      className={`flex flex-col gap-2 rounded-xl border p-3 transition-all ${
                         item.completed ? "border-emerald-200 bg-emerald-50" : "border-slate-100 bg-white"
                       }`}
                     >
-                      <button
-                        type='button'
-                        onClick={() => toggleChecklistItem(item.id)}
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-all ${
-                          item.completed
-                            ? "border-emerald-500 bg-emerald-500 text-white"
-                            : "border-slate-300 bg-white hover:border-slate-400"
-                        }`}
-                      >
-                        {item.completed && <CheckCircle2 className='h-4 w-4' />}
-                      </button>
-                      <div className='flex-1'>
-                        <p
-                          className={`text-sm font-medium ${
-                            item.completed ? "text-slate-400 line-through" : "text-slate-700"
+                      <div className='flex items-center gap-3'>
+                        <button
+                          type='button'
+                          onClick={() => toggleChecklistItem(item.id)}
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-all ${
+                            item.completed
+                              ? "border-emerald-500 bg-emerald-500 text-white"
+                              : "border-slate-300 bg-white hover:border-slate-400"
                           }`}
                         >
-                          {item.title}
-                        </p>
+                          {item.completed && <CheckCircle2 className='h-4 w-4' />}
+                        </button>
+                        <div className='flex-1 min-w-0'>
+                          <p
+                            className={`text-sm font-medium ${
+                              item.completed ? "text-slate-400 line-through" : "text-slate-700"
+                            }`}
+                          >
+                            {item.title}
+                          </p>
+                        </div>
+                        <CustomBadge
+                          variant={
+                            item.priority === "ALTA" ? "danger" : item.priority === "MEDIA" ? "warning" : "neutral"
+                          }
+                        >
+                          {item.priority}
+                        </CustomBadge>
+                        <button
+                          type='button'
+                          onClick={() => removeChecklistItem(item.id)}
+                          className='rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500'
+                          title='Eliminar item'
+                        >
+                          <Trash2 className='h-4 w-4' />
+                        </button>
                       </div>
-                      <CustomBadge
-                        variant={
-                          item.priority === "ALTA" ? "danger" : item.priority === "MEDIA" ? "warning" : "neutral"
-                        }
-                      >
-                        {item.priority}
-                      </CustomBadge>
-                      <button
-                        type='button'
-                        onClick={() => removeChecklistItem(item.id)}
-                        className='rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500'
-                        title='Eliminar item'
-                      >
-                        <Trash2 className='h-4 w-4' />
-                      </button>
+
+                      {/* Asignación de mecánicos (inline) */}
+                      <div className='ml-9 flex flex-wrap gap-2'>
+                        <span className='text-xs text-slate-500 shrink-0'>Mecánicos:</span>
+                        {(item.assigned_to ?? []).length > 0 ? (
+                          <span className='flex flex-wrap gap-1.5'>
+                            {filterAssignableMechanics(users ?? [], 0)
+                              .filter((m) => (item.assigned_to ?? []).includes(m.value))
+                              .map((m) => (
+                                <CustomBadge key={m.value} variant='info' dot className='text-xs'>
+                                  {m.label}
+                                </CustomBadge>
+                              ))}
+                          </span>
+                        ) : (
+                          <span className='text-xs text-slate-400 italic'>Sin asignar</span>
+                        )}
+                        <button
+                          type='button'
+                          onClick={() => {
+                            // Abrir modal simple para asignar
+                            const ids = prompt(
+                              "IDs de mecánicos separados por coma (ej: 1,2):",
+                              (item.assigned_to ?? []).join(",")
+                            );
+                            if (ids !== null) {
+                              const newIds = ids
+                                .split(",")
+                                .map((s) => parseInt(s.trim(), 10))
+                                .filter((n) => Number.isFinite(n));
+                              setFormData((prev) => ({
+                                ...prev,
+                                checklist: prev.checklist.map((i) =>
+                                  i.id === item.id ? { ...i, assigned_to: newIds } : i
+                                ),
+                              }));
+                            }
+                          }}
+                          className='ml-auto text-xs text-brand-600 hover:underline'
+                          title='Editar asignación'
+                        >
+                          {(item.assigned_to ?? []).length > 0 ? "✏️ Editar" : "➕ Asignar"}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1719,11 +1840,54 @@ export function ReceptionCheckinWizard() {
           {userListContent}
 
           <div className='flex justify-end gap-3 pt-4 border-t border-slate-100'>
-            <CustomButton variant='secondary' onClick={() => setIsAssignModalOpen(false)}>
+            <CustomButton variant='secondary' onClick={() => {
+              setIsAssignModalOpen(false);
+              setPendingCheckItem(null);
+              setAssignMode("order");
+            }}>
               Cancelar
             </CustomButton>
-            <CustomButton onClick={() => setIsAssignModalOpen(false)} leftIcon={<CheckCircle2 className='h-4 w-4' />}>
-              Guardar
+            <CustomButton 
+              onClick={() => {
+                if (assignMode === "checklist-item" && pendingCheckItem) {
+                  // Crear el item del checklist con los mecánicos seleccionados
+                  const selectedUserIds = formData.assigned_user_id;
+                  if (selectedUserIds.length === 0) {
+                    enqueueSnackbar("Debe seleccionar al menos un mecánico", { variant: "warning" });
+                    return;
+                  }
+                  
+                  const newItem = {
+                    id: "cl-" + Date.now(),
+                    title: pendingCheckItem.title,
+                    priority: pendingCheckItem.priority,
+                    completed: false,
+                    assigned_to: [...selectedUserIds],
+                  };
+                  
+                  setFormData((prev) => ({
+                    ...prev,
+                    checklist: [...prev.checklist, { ...newItem, assigned_to: [...selectedUserIds] }],
+                  }));
+                  
+                  // Si la orden no tenía usuarios asignados, asignar los seleccionados a la orden
+                  if (formData.assigned_user_id.length === 0) {
+                    setFormData((prev) => ({
+                      ...prev,
+                      assigned_user_id: [...selectedUserIds],
+                    }));
+                  }
+                  
+                  enqueueSnackbar("Item agregado al checklist con mecánicos asignados", { variant: "success" });
+                }
+                
+                setIsAssignModalOpen(false);
+                setPendingCheckItem(null);
+                setAssignMode("order");
+              }} 
+              leftIcon={<CheckCircle2 className='h-4 w-4' />}
+            >
+              {assignMode === "checklist-item" ? "Agregar item" : "Guardar"}
             </CustomButton>
           </div>
         </div>

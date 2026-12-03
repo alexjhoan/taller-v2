@@ -7,6 +7,8 @@ export interface User {
   id: number;
   first_name: string;
   last_name: string;
+  /** Nomde usuario para iniciar sesión (login acepta usuario O email) */
+  nickname?: string;
   email: string;
   phone: string;
   role: 'admin' | 'mechanic';
@@ -82,6 +84,7 @@ export function useUpdateUser() {
       id: number;
       first_name?: string;
       last_name?: string;
+      nickname?: string;
       email?: string;
       phone?: string;
       role?: 'admin' | 'mechanic';

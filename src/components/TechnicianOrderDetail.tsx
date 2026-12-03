@@ -23,6 +23,8 @@ import { CustomBadge } from "@/components/ui/CustomBadge";
 import { CustomDialog } from "@/components/ui/CustomDialog";
 import { CustomInput } from "@/components/ui/CustomInput";
 import { WorkOrder } from "@/hooks/useWorkOrders";
+import { useUsersMap } from "@/hooks/useUsers";
+import { getAssignedLabels, normalizeAssignedTo } from "@/utils/checklist";
 import { useApiClient } from "@/services/apiClient";
 import { ApiError, endpoints } from "@/services/api";
 import { OrderStatusButton } from "@/components/OrderStatusButton";
@@ -63,6 +65,7 @@ export function TechnicianOrderDetail({ order, onBack }: TechnicianOrderDetailPr
   // El botón del log de cambios solo se muestra a admin (spec 005 RF-4);
   // el mecánico no lo ve ni puede usarlo.
   const { user } = useUserContext();
+  const usersMap = useUsersMap();
   // La evidencia viene directamente en la orden (campo evidence)
   const evidence = order.evidence ?? [];
   // Estado local del estado de la orden: se sincroniza con la prop y
@@ -102,6 +105,8 @@ export function TechnicianOrderDetail({ order, onBack }: TechnicianOrderDetailPr
       priority: string;
       completed: boolean;
       notes?: string; // Campo opcional para notas de ejecución
+      /** IDs de mecánicos asignados a ESTA tarea del checklist (normalizado a number[]) */
+      assigned_to?: number[];
     }>
   >(Array.isArray(order.checklist) ? order.checklist : []);
   // Último error del guardado automático del checklist (se muestra en modal)
@@ -722,6 +727,19 @@ export function TechnicianOrderDetail({ order, onBack }: TechnicianOrderDetailPr
                     <div className='my-2 ml-6 text-sm text-slate-600 whitespace-pre-wrap border-l-2 border-slate-200 pl-3'>
                       {item.notes}
                     </div>
+                  )}
+                  {/* Mecánicos asignados — chips (SOLO LECTURA, RF-7) */}
+                  {(item.assigned_to ?? []).length > 0 && (
+                    <div className='mt-2 ml-6 flex flex-wrap gap-1.5'>
+                      {getAssignedLabels(item.assigned_to ?? [], usersMap).map((label, idx) => (
+                        <CustomBadge key={idx} variant='info' dot className='text-xs'>
+                          {label}
+                        </CustomBadge>
+                      ))}
+                    </div>
+                  )}
+                  {(item.assigned_to ?? []).length === 0 && (
+                    <p className='mt-2 ml-6 text-xs text-slate-400 italic'>Sin asignar</p>
                   )}
                   {/* Botón para editar notas del item del checklist */}
                   <button

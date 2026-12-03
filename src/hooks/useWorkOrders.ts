@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, endpoints } from "@/services/api";
 import { toNumericIdArray } from "@/utils/ids";
+import { normalizeAssignedTo } from "@/utils/checklist";
 
 export interface ChecklistItem {
   id: string;
@@ -8,6 +9,8 @@ export interface ChecklistItem {
   category: string;
   priority: string;
   completed: boolean;
+  /** IDs de mecánicos asignados a ESTA tarea del checklist (normalizado a number[]) */
+  assigned_to?: number[];
 }
 
 export interface PartItem {
@@ -78,7 +81,10 @@ export function parseWorkOrder(order: WorkOrder): WorkOrder {
     // array o FK escalar legacy ("3"); normalizarlo a number[] aquí hace que
     // usersMap.get() y el filtro del técnico (inclusión) funcionen siempre.
     assigned_user_id: toNumericIdArray(order.assigned_user_id),
-    checklist: safeParse<ChecklistItem[]>(order.checklist, []),
+    checklist: safeParse<ChecklistItem[]>(order.checklist, []).map((item) => ({
+      ...item,
+      assigned_to: normalizeAssignedTo(item.assigned_to),
+    })),
     parts: safeParse<PartItem[]>(order.parts, []),
     evidence: safeParse<string[]>(order.evidence, []),
   };

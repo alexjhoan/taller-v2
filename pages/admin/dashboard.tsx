@@ -196,6 +196,9 @@ function AdminDashboardPage() {
                   <thead>
                     <tr className='border-b border-slate-100'>
                       <th className='px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-slate-500'>
+                        Usuario
+                      </th>
+                      <th className='px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-slate-500'>
                         Nombre
                       </th>
                       <th className='px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-slate-500'>
@@ -216,6 +219,7 @@ function AdminDashboardPage() {
                         className='cursor-pointer hover:bg-slate-50'
                         onClick={() => handleSelectUser(user)}
                       >
+                        <td className='px-4 py-3 font-mono text-sm text-slate-600'>{user.nickname || "—"}</td>
                         <td className='px-4 py-3'>
                           <span className='font-bold text-slate-800'>
                             {user.first_name} {user.last_name}
